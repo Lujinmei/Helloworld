@@ -1,0 +1,407 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>朋友圈截图交友分析</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- 前端部署在子路径时设置，例如 <base href="/myapp/" />，相对资源会以此为基准 -->
+    <base href="/" />
+    <!-- API 前缀：默认站点根下 /api；子路径部署可改为 /myapp/api 或通过 Vite 环境变量 VITE_API_BASE -->
+    <meta name="api-base" content="/api" />
+    <style>
+      body {
+        margin: 0;
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI',
+          sans-serif;
+        background: #0f172a;
+        color: #e5e7eb;
+        display: flex;
+        justify-content: center;
+      }
+      .app {
+        max-width: 640px;
+        width: 100%;
+        padding: 16px;
+      }
+      .card {
+        background: rgba(15, 23, 42, 0.9);
+        border-radius: 16px;
+        padding: 20px;
+        box-shadow: 0 24px 60px rgba(15, 23, 42, 0.7);
+        border: 1px solid rgba(148, 163, 184, 0.2);
+      }
+      button {
+        border-radius: 999px;
+        border: none;
+        padding: 10px 18px;
+        background: linear-gradient(135deg, #6366f1, #ec4899);
+        color: #fff;
+        font-size: 14px;
+        cursor: pointer;
+      }
+      button:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+      input[type='file'] {
+        color: #e5e7eb;
+      }
+      .thumbs {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 8px;
+      }
+      .thumb {
+        position: relative;
+        width: 80px;
+        height: 80px;
+        border-radius: 10px;
+        overflow: hidden;
+      }
+      .thumb img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+      }
+      .thumb button {
+        position: absolute;
+        top: 4px;
+        right: 4px;
+        padding: 2px 6px;
+        font-size: 10px;
+        background: rgba(15, 23, 42, 0.9);
+      }
+      .field {
+        margin-top: 12px;
+      }
+      label {
+        font-size: 13px;
+        color: #cbd5f5;
+        display: block;
+        margin-bottom: 4px;
+      }
+      select {
+        width: 100%;
+        padding: 8px 10px;
+        border-radius: 999px;
+        border: 1px solid rgba(148, 163, 184, 0.3);
+        background: transparent;
+        color: #e5e7eb;
+      }
+      .checkbox {
+        display: flex;
+        gap: 8px;
+        align-items: flex-start;
+        font-size: 12px;
+        color: #9ca3af;
+        margin-top: 12px;
+      }
+      .checkbox input {
+        margin-top: 2px;
+      }
+      .result-section {
+        margin-top: 16px;
+        padding-top: 12px;
+        border-top: 1px solid rgba(148, 163, 184, 0.3);
+      }
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 2px 10px;
+        border-radius: 999px;
+        font-size: 11px;
+        background: rgba(79, 70, 229, 0.1);
+        color: #a5b4fc;
+        margin-right: 6px;
+        margin-bottom: 4px;
+      }
+      .badge {
+        font-size: 11px;
+        padding: 2px 8px;
+        border-radius: 999px;
+        border: 1px solid rgba(148, 163, 184, 0.5);
+        color: #9ca3af;
+      }
+      .item-row {
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+        margin-top: 8px;
+        align-items: flex-start;
+      }
+      .item-main {
+        flex: 1;
+        font-size: 13px;
+        color: #e5e7eb;
+      }
+      .item-sub {
+        font-size: 11px;
+        color: #9ca3af;
+        margin-top: 2px;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app" class="app"></div>
+    <script type="module">
+      import { createApp, ref, computed } from 'https://unpkg.com/vue@3/dist/vue.esm-browser.js';
+
+      /**
+       * 当前页面所在「应用目录」路径（末尾带 /）。
+       * - 纯 HTML：由 import.meta.url 推导（如 /myapp/index.html -> /myapp/）
+       * - Vite：优先使用 import.meta.env.BASE_URL
+       */
+      function getAppBase() {
+        if (typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL) {
+          return import.meta.env.BASE_URL;
+        }
+        const pathname = new URL(import.meta.url).pathname;
+        if (pathname.endsWith('/')) return pathname;
+        const i = pathname.lastIndexOf('/');
+        return i >= 0 ? pathname.slice(0, i + 1) : '/';
+      }
+
+      /**
+       * 接口根路径（不含末尾 /）。
+       * 优先级：Vite VITE_API_BASE > <meta name="api-base"> > 默认 /api
+       * 可为绝对 URL，例如 https://api.example.com/v1
+       */
+      function getApiBase() {
+        const fromEnv =
+          typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE
+            ? String(import.meta.env.VITE_API_BASE).trim()
+            : '';
+        const fromMeta = document
+          .querySelector('meta[name="api-base"]')
+          ?.getAttribute('content')
+          ?.trim();
+        const raw = fromEnv || fromMeta || '/api';
+        return raw.replace(/\/+$/, '');
+      }
+
+      /** @param {string} path 如 upload、analyze（可带或不带前导 /） */
+      function apiUrl(path) {
+        const p = path.replace(/^\//, '');
+        const base = getApiBase();
+        if (/^https?:\/\//i.test(base)) {
+          return `${base.replace(/\/+$/, '')}/${p}`;
+        }
+        const prefix = base.startsWith('/') ? base : `/${base}`;
+        return `${prefix}/${p}`;
+      }
+
+      const App = {
+        setup() {
+          const files = ref([]);
+          const tone = ref('真诚');
+          const pace = ref('慢热');
+          const agreed = ref(false);
+          const loading = ref(false);
+          const result = ref(null);
+          const error = ref('');
+
+          const canSubmit = computed(
+            () => files.value.length >= 5 && agreed.value && !loading.value,
+          );
+
+          const onFileChange = (e) => {
+            const selected = Array.from(e.target.files || []);
+            const merged = [...files.value, ...selected].slice(0, 10);
+            files.value = merged;
+          };
+
+          const removeFile = (index) => {
+            files.value = files.value.filter((_, i) => i !== index);
+          };
+
+          const uploadAndAnalyze = async () => {
+            if (!canSubmit.value) return;
+            loading.value = true;
+            error.value = '';
+            result.value = null;
+            try {
+              const form = new FormData();
+              files.value.forEach((f) => form.append('images', f));
+              form.append('tone', tone.value);
+              form.append('pace', pace.value);
+
+              const uploadRes = await fetch(apiUrl('upload'), {
+                method: 'POST',
+                body: form,
+              });
+              if (!uploadRes.ok) throw new Error('上传失败');
+              const { requestId } = await uploadRes.json();
+
+              const analyzeRes = await fetch(apiUrl('analyze'), {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  requestId,
+                  tone: tone.value,
+                  pace: pace.value,
+                  options: { outputTuning: { minItems: 3, maxItems: 8 } },
+                }),
+              });
+              if (!analyzeRes.ok) throw new Error('生成失败');
+              const data = await analyzeRes.json();
+              result.value = data.data || null;
+            } catch (e) {
+              error.value = e.message || '发生错误，请稍后重试';
+            } finally {
+              loading.value = false;
+            }
+          };
+
+          const copyText = async (text) => {
+            try {
+              await navigator.clipboard.writeText(text);
+            } catch (e) {
+              console.error(e);
+            }
+          };
+
+          return {
+            files,
+            tone,
+            pace,
+            agreed,
+            loading,
+            result,
+            error,
+            canSubmit,
+            onFileChange,
+            removeFile,
+            uploadAndAnalyze,
+            copyText,
+          };
+        },
+        template: `
+          <div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+              <div>
+                <div style="font-size:18px;font-weight:600;">朋友圈截图交友分析</div>
+                <div style="font-size:12px;color:#9ca3af;margin-top:4px;">上传至少 5 张截图，帮你提炼对方兴趣与聊天切入点</div>
+              </div>
+              <span class="badge">Beta</span>
+            </div>
+
+            <div class="field">
+              <label>上传截图（至少 5 张，最多 10 张）</label>
+              <input type="file" multiple accept="image/*" @change="onFileChange" />
+              <div class="thumbs" v-if="files.length">
+                <div class="thumb" v-for="(file, idx) in files" :key="idx">
+                  <img :src="URL.createObjectURL(file)" :alt="file.name" />
+                  <button type="button" @click="removeFile(idx)">删</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="field">
+              <label>沟通语气</label>
+              <select v-model="tone">
+                <option>真诚</option>
+                <option>幽默</option>
+                <option>温柔</option>
+                <option>理性</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label>节奏</label>
+              <select v-model="pace">
+                <option>慢热</option>
+                <option>进攻</option>
+              </select>
+            </div>
+
+            <div class="checkbox">
+              <input id="agree" type="checkbox" v-model="agreed" />
+              <label for="agree">
+                我确认已获得对方同意或合法授权使用这些截图，且理解系统不会进行面相/外貌识别与敏感属性推断，仅基于内容给出沟通建议。
+              </label>
+            </div>
+
+            <div style="margin-top:16px;display:flex;gap:8px;align-items:center;">
+              <button type="button" :disabled="!canSubmit" @click="uploadAndAnalyze">
+                {{ loading ? '生成中…' : '生成交友建议' }}
+              </button>
+              <div style="font-size:11px;color:#9ca3af;">已选 {{ files.length }} 张</div>
+            </div>
+
+            <div v-if="error" style="color:#fca5a5;font-size:12px;margin-top:8px;">{{ error }}</div>
+
+            <div v-if="result" class="result-section">
+              <div style="font-size:14px;font-weight:600;margin-bottom:6px;">分析结果</div>
+              <div style="font-size:12px;color:#9ca3af;margin-bottom:8px;">
+                置信度：<span class="pill">{{ result.confidence || '中' }}</span>
+              </div>
+
+              <div v-if="result['对方风格摘要']" style="font-size:13px;margin-bottom:8px;">
+                {{ result['对方风格摘要'] }}
+              </div>
+
+              <div v-if="result['兴趣点']?.length" style="margin-bottom:8px;">
+                <div style="font-size:12px;color:#9ca3af;margin-bottom:4px;">兴趣点</div>
+                <span v-for="(it, idx) in result['兴趣点']" :key="idx" class="pill">{{ it }}</span>
+              </div>
+
+              <div v-if="result['可聊话题']?.length" style="margin-bottom:8px;">
+                <div style="font-size:12px;color:#9ca3af;margin-bottom:4px;">可聊话题</div>
+                <div v-for="(it, idx) in result['可聊话题']" :key="idx" class="item-row">
+                  <div class="item-main">
+                    <div>{{ it.话题 || it.topic || '' }}</div>
+                    <div class="item-sub">{{ it.理由 || it.reason || '' }}</div>
+                  </div>
+                </div>
+              </div>
+
+              <div v-if="result['开场白']?.length" style="margin-bottom:8px;">
+                <div style="font-size:12px;color:#9ca3af;margin-bottom:4px;">开场白（可复制）</div>
+                <div v-for="(it, idx) in result['开场白']" :key="idx" class="item-row">
+                  <div class="item-main">
+                    <div>{{ it.消息内容 || it.text || '' }}</div>
+                    <div class="item-sub">语气：{{ it.语气 || tone }}</div>
+                  </div>
+                  <button type="button" @click="copyText(it.消息内容 || it.text || '')">复制</button>
+                </div>
+              </div>
+
+              <div v-if="result['礼貌步骤']?.length" style="margin-bottom:8px;">
+                <div style="font-size:12px;color:#9ca3af;margin-bottom:4px;">加联系方式前的礼貌步骤</div>
+                <div v-for="(it, idx) in result['礼貌步骤']" :key="idx" class="item-row">
+                  <div class="item-main">
+                    <div>{{ it.步骤标题 || it.title || '' }}</div>
+                    <div class="item-sub">{{ it.建议话术 || it.text || '' }}</div>
+                  </div>
+                </div>
+              </div>
+
+              <div v-if="result['追问问题']?.length" style="margin-bottom:8px;">
+                <div style="font-size:12px;color:#9ca3af;margin-bottom:4px;">追问问题</div>
+                <div v-for="(q, idx) in result['追问问题']" :key="idx" class="item-row">
+                  <div class="item-main">{{ q }}</div>
+                  <button type="button" @click="copyText(q)">复制</button>
+                </div>
+              </div>
+
+              <div v-if="result['避免事项']?.length" style="margin-bottom:8px;">
+                <div style="font-size:12px;color:#9ca3af;margin-bottom:4px;">避免事项</div>
+                <ul style="padding-left:18px;margin:0;font-size:12px;color:#9ca3af;">
+                  <li v-for="(a, idx) in result['避免事项']" :key="idx">{{ a }}</li>
+                </ul>
+              </div>
+
+              <div v-if="result['合规提示']" style="font-size:11px;color:#6b7280;margin-top:4px;">
+                {{ result['合规提示'] }}
+              </div>
+            </div>
+          </div>
+        `,
+      };
+
+      createApp(App).mount('#app');
+    </script>
+  </body>
+</html>
+
